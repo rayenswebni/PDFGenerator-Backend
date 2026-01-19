@@ -1,0 +1,58 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+model Template {
+  id            String   @id @default(uuid())
+  clerkUserId   String
+  name          String
+  description   String?
+  
+  // TinyMCE HTML content with merge fields
+  htmlContent   String   @db.Text
+  
+  // CSS for styling
+  cssContent    String?  @db.Text
+  
+  // Merge fields definition
+  mergeFields   Json     @default("[]")
+  
+  // PDF settings
+  pageSize      String   @default("A4")
+  orientation   String   @default("portrait")
+  margins       Json?
+  
+  // Metadata
+  isPublic      Boolean  @default(false)
+  slug          String?  @unique
+  version       Int      @default(1)
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  versions TemplateVersion[]
+  
+  @@map("templates")
+  @@index([clerkUserId])
+  @@index([slug])
+}
+
+model TemplateVersion {
+  id          String   @id @default(uuid())
+  templateId  String
+  version     Int
+  htmlContent String   @db.Text
+  cssContent  String?  @db.Text
+  mergeFields Json
+  createdAt   DateTime @default(now())
+  
+  template Template @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  
+  @@unique([templateId, version])
+  @@map("template_versions")
+}
+
+
