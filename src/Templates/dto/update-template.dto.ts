@@ -1,12 +1,4 @@
-export class UpdateTemplateDto {
-  name?: string;
-  description?: string;
-  htmlContent?: string;
-  cssContent?: string;
-  mergeFields?: unknown;
-  pageSize?: string;
-  orientation?: string;
-  margins?: unknown;
-  isPublic?: boolean;
-  slug?: string;
-}
+import { PartialType } from '@nestjs/mapped-types';
+import { CreateTemplateDto } from './create-template.dto';
+
+export class UpdateTemplateDto extends PartialType(CreateTemplateDto) {}""
