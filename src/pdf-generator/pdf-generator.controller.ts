@@ -4,15 +4,16 @@ import {
   Body,
   Res,
   BadRequestException,
+  UseGuards,
+  Req,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { PdfService } from './pdf-generator.service';
-
-
-
-// TODO: Add authentication guard using customers api keys
+import { ApiKeyGuard } from '../api-keys/api-keys.guard';
+import type { Request } from 'express';
 
 @Controller('pdf')
+@UseGuards(ApiKeyGuard)
 export class PdfController {
   constructor(private readonly pdfService: PdfService) {}
 
@@ -20,34 +21,26 @@ export class PdfController {
   async generatePdf(
     @Body()
     body: {
-      html: string;
-      mergefields: Array<{ name: string; required: boolean; type: string }>;
+      templateId: string;
       data: Record<string, any>;
     },
     @Res() res: Response,
+    @Req() req: Request & { clerkUserId?: string },
   ) {
-    // 1️⃣ Validate merge data
-    const validation = this.pdfService.validateMergeData(
-      body.mergefields,
-      body.data,
-    );
-
-    if (!validation.valid) {
-      throw new BadRequestException({
-        message: 'Missing or invalid merge fields',
-        fields: validation.missing,
-      });
+    if (!body?.templateId) {
+      throw new BadRequestException('templateId is required');
+    }
+    if (!body?.data || typeof body.data !== 'object') {
+      throw new BadRequestException('data is required');
+    }
+    if (!req.clerkUserId) {
+      throw new BadRequestException('Invalid request context');
     }
 
-    // 2️⃣ Compile HTML
-    const compiledHtml = this.pdfService.compileTemplate(
-      body.html,
+    const pdfStream = await this.pdfService.generatePdfStreamFromTemplate(
+      body.templateId,
+      req.clerkUserId,
       body.data,
-    );
-
-    // 3️⃣ Generate PDF
-    const pdfStream = await this.pdfService.streamPdfFromHtml(
-      compiledHtml,
     );
 
     try {

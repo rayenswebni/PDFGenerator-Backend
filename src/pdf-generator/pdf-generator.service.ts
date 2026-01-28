@@ -1,16 +1,60 @@
 //pdf-generator.service.ts
-import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException,Logger } from '@nestjs/common';
 import puppeteer, { Browser } from 'puppeteer';
 import Handlebars from 'handlebars';
 import { Readable } from 'stream';
-
-
-
+import { PrismaService } from '../prisma/prisma.service';
+import { Template } from '@prisma/client';
 
 @Injectable()
 export class PdfService {
+  constructor(private prisma: PrismaService) {}
   private readonly logger = new Logger(PdfService.name);
   private browser: Browser;
+
+
+  // fetch template and ownership
+  async validateTemplateOwnership(templateId: string, clerkUserId: string){
+    const template = await this.prisma.template.findUnique({
+      where: { id: templateId, clerkUserId },
+    });
+
+    if (!template) {
+      throw new NotFoundException('Template not found');
+    }
+    // Validate that template belongs to the user (via API key)
+    if (template.clerkUserId !== clerkUserId) {
+      throw new ForbiddenException('You do not have access to this template');
+    }
+
+    return  template
+
+  }
+
+  async generatePdfStreamFromTemplate(
+    templateId: string,
+    clerkUserId: string,
+    data: Record<string, any>,
+  ): Promise<Readable> {
+    const template = await this.validateTemplateOwnership(templateId, clerkUserId);
+
+    const mergeFields = (template.mergeFields as any) as Array<{
+      name: string;
+      required: boolean;
+      type: string;
+    }>;
+
+    const validation = this.validateMergeData(mergeFields, data);
+    if (!validation.valid) {
+      throw new BadRequestException({
+        message: 'Missing or invalid merge fields',
+        fields: validation.missing,
+      });
+    }
+
+    const compiledHtml = this.compileTemplate(template, data);
+    return this.streamPdfFromHtml(compiledHtml);
+  }
 
 
   /**
@@ -52,10 +96,10 @@ export class PdfService {
    */
   
   
-  compileTemplate(htmlContent: string, data: Record<string, any>): string {
+  compileTemplate(Template: Template, data: Record<string, any>): string {
   try {
 
-    const template = Handlebars.compile(htmlContent, {
+    const template = Handlebars.compile(Template.htmlContent, {
       strict: false,
       noEscape: true, // ✅ IMPORTANT for images & HTML
     });

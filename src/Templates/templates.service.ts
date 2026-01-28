@@ -15,13 +15,11 @@ export class TemplatesService {
       name: dto.name,
       description: dto.description,
       htmlContent: dto.htmlContent,
-      cssContent: dto.cssContent,
       mergeFields: dto.mergeFields as Prisma.InputJsonValue | undefined,
       pageSize: dto.pageSize,
       orientation: dto.orientation,
       margins: dto.margins as Prisma.InputJsonValue | undefined,
       isPublic: dto.isPublic,
-      slug: dto.slug,
     } as Prisma.TemplateUncheckedCreateInput;
 
     return this.prisma.template.create({
@@ -59,13 +57,11 @@ export class TemplatesService {
         name: dto.name,
         description: dto.description,
         htmlContent: dto.htmlContent,
-        cssContent: dto.cssContent,
         mergeFields: dto.mergeFields as Prisma.InputJsonValue | undefined,
         pageSize: dto.pageSize,
         orientation: dto.orientation,
         margins: dto.margins as Prisma.InputJsonValue | undefined,
         isPublic: dto.isPublic,
-        slug: dto.slug,
       },
     });
   }

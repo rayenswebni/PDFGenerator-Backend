@@ -8,6 +8,7 @@ import { TemplatesModule } from './Templates/templates.module';
 import { PdfController } from './pdf-generator/pdf-generator.controller';
 import { PdfService } from './pdf-generator/pdf-generator.service';
 import { PdfGeneratorModule } from './pdf-generator/pdf-generator.module';
+import { ApiKeysModule } from './api-keys/api-keys.module';
 
 
 
@@ -25,6 +26,7 @@ import { PdfGeneratorModule } from './pdf-generator/pdf-generator.module';
     TemplatesModule,
     //pdf generator module
     PdfGeneratorModule,
+    ApiKeysModule,
     
   ],
   controllers: [AppController, PdfController],

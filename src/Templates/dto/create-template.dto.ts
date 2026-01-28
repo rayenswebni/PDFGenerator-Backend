@@ -45,10 +45,6 @@ export class CreateTemplateDto {
   htmlContent: string;
 
   @IsOptional()
-  @IsString()
-  cssContent?: string;
-
-  @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => MergeFieldDto)
@@ -68,8 +64,4 @@ export class CreateTemplateDto {
   @IsOptional()
   @IsBoolean()
   isPublic?: boolean;
-
-  @IsOptional()
-  @IsString()
-  slug?: string;
 }
