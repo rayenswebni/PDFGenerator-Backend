@@ -71,6 +71,9 @@ model ApiKey {
 model PdfLog {
   id       String  @id @default(uuid())
   filename String?
+  filePath String?
+  size     Int?
+  contentType String @default("application/pdf")
   data     Json // Data used to generate PDF
 
   template   Template @relation(fields: [templateId], references: [id], onDelete: Cascade)

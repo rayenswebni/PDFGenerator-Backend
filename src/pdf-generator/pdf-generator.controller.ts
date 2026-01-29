@@ -1,9 +1,12 @@
 import {
   Controller,
   Post,
+  Get,
+  Param,
   Body,
   Res,
   BadRequestException,
+  NotFoundException,
   UseGuards,
   Req,
 } from '@nestjs/common';
@@ -11,8 +14,9 @@ import type { Response } from 'express';
 import { PdfService } from './pdf-generator.service';
 import { ApiKeyGuard } from '../api-keys/api-keys.guard';
 import type { Request } from 'express';
-import { ApiTags, ApiOperation, ApiResponse, ApiBody, ApiSecurity } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiResponse, ApiBody, ApiSecurity, ApiParam } from '@nestjs/swagger';
 import { GeneratePdfDto } from './dto/pdf-generator.dto';
+import * as fs from 'fs';
 
 
 
@@ -22,6 +26,23 @@ import { GeneratePdfDto } from './dto/pdf-generator.dto';
 @UseGuards(ApiKeyGuard)
 export class PdfController {
   constructor(private readonly pdfService: PdfService) {}
+
+  @Get()
+  @ApiOperation({
+    summary: 'List generated PDFs',
+    description: 'Returns PDF generation logs for the authenticated user (via API key).',
+  })
+  @ApiResponse({ status: 200, description: 'List returned successfully' })
+  @ApiResponse({ status: 401, description: 'Unauthorized (missing/invalid API key)' })
+  async listGeneratedPdfs(
+    @Req() req: Request & { clerkUserId?: string },
+  ) {
+    if (!req.clerkUserId) {
+      throw new BadRequestException('Invalid request context');
+    }
+
+    return this.pdfService.listPdfLogsForUser(req.clerkUserId);
+  }
 
   @Post('generate')
   @ApiOperation({
@@ -43,7 +64,7 @@ export class PdfController {
   async generatePdf(
     @Body() body: GeneratePdfDto,
     @Res() res: Response,
-    @Req() req: Request & { clerkUserId?: string },
+    @Req() req: Request & { clerkUserId?: string; apiKey?: { id: string } },
   ) {
     if (!body?.templateId) {
       throw new BadRequestException('templateId is required');
@@ -54,29 +75,76 @@ export class PdfController {
     if (!req.clerkUserId) {
       throw new BadRequestException('Invalid request context');
     }
+    if (!req.apiKey?.id) {
+      throw new BadRequestException('Invalid request context');
+    }
 
-    const pdfStream = await this.pdfService.generatePdfStreamFromTemplate(
+    const { stream, pdfLogId, filename, size } =
+      await this.pdfService.generatePdfStreamFromTemplate(
       body.templateId,
       req.clerkUserId,
+      req.apiKey.id,
       body.data,
     );
 
     try {
       // Set headers for inline PDF
+      res.status(201);
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', 'attachment; filename="document.pdf"');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Content-Length', size);
+      if (pdfLogId) {
+        res.setHeader('X-Pdf-Log-Id', pdfLogId);
+      }
 
-      // ✅ Now this works
-      pdfStream.pipe(res);
-
-      // Optional: handle errors during streaming
-      pdfStream.on('error', (err) => {
+      stream.on('error', (err) => {
         console.error('PDF stream error:', err);
-        res.status(500).end();
+        if (!res.headersSent) {
+          res.status(500);
+        }
+        res.end();
       });
+
+      res.on('close', () => {
+        stream.destroy();
+      });
+
+      stream.pipe(res);
     } catch (error) {
       res.status(500).send(error.message);
     }
+  }
+
+  @Get(':id/download')
+  @ApiOperation({
+    summary: 'Download a previously generated PDF',
+    description: 'Downloads a PDF that was previously generated and stored on disk.',
+  })
+  @ApiParam({ name: 'id', description: 'PdfLog id' })
+  @ApiResponse({ status: 200, description: 'PDF downloaded successfully' })
+  @ApiResponse({ status: 401, description: 'Unauthorized (missing/invalid API key)' })
+  @ApiResponse({ status: 404, description: 'PDF not found' })
+  async downloadPdf(
+    @Param('id') id: string,
+    @Res() res: Response,
+    @Req() req: Request & { clerkUserId?: string },
+  ) {
+    if (!req.clerkUserId) {
+      throw new BadRequestException('Invalid request context');
+    }
+
+    const log = await this.pdfService.getPdfLogForUserOrThrow(id, req.clerkUserId);
+    if (!log.filePath) {
+      throw new NotFoundException('PDF file not available');
+    }
+
+    try {
+      await fs.promises.access(log.filePath, fs.constants.R_OK);
+    } catch {
+      throw new NotFoundException('PDF file not found on disk');
+    }
+
+    return res.download(log.filePath, log.filename || 'document.pdf');
   }
 }
 

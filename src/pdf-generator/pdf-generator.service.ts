@@ -5,6 +5,10 @@ import Handlebars from 'handlebars';
 import { Readable } from 'stream';
 import { PrismaService } from '../prisma/prisma.service';
 import { Template } from '@prisma/client';
+import * as fs from 'fs';
+import * as path from 'path';
+
+
 
 @Injectable()
 export class PdfService {
@@ -12,19 +16,31 @@ export class PdfService {
   private readonly logger = new Logger(PdfService.name);
   private browser: Browser;
 
+  private getStorageDir(): string {
+    return (
+      process.env.PDF_STORAGE_DIR || ''
+    );
+  }
+
+  private ensureStorageDirExists(): void {
+    const dir = this.getStorageDir();
+    fs.mkdirSync(dir, { recursive: true });
+  }
+
+  private buildPdfFilename(templateId: string): string {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    return `pdf_${templateId}_${timestamp}.pdf`;
+  }
+
 
   // fetch template and ownership
   async validateTemplateOwnership(templateId: string, clerkUserId: string){
-    const template = await this.prisma.template.findUnique({
+    const template = await this.prisma.template.findFirst({
       where: { id: templateId, clerkUserId },
     });
 
     if (!template) {
       throw new NotFoundException('Template not found');
-    }
-    // Validate that template belongs to the user (via API key)
-    if (template.clerkUserId !== clerkUserId) {
-      throw new ForbiddenException('You do not have access to this template');
     }
 
     return  template
@@ -34,8 +50,9 @@ export class PdfService {
   async generatePdfStreamFromTemplate(
     templateId: string,
     clerkUserId: string,
+    apiKeyId: string,
     data: Record<string, any>,
-  ): Promise<Readable> {
+  ): Promise<{ stream: Readable; pdfLogId?: string; filename: string; size: number }> {
     const template = await this.validateTemplateOwnership(templateId, clerkUserId);
 
     const mergeFields = (template.mergeFields as any) as Array<{
@@ -53,7 +70,41 @@ export class PdfService {
     }
 
     const compiledHtml = this.compileTemplate(template, data);
-    return this.streamPdfFromHtml(compiledHtml);
+
+    this.ensureStorageDirExists();
+    const filename = this.buildPdfFilename(templateId);
+    const filePath = path.join(this.getStorageDir(), filename);
+
+    const pdfBuffer = await this.generatePdfBufferFromHtml(compiledHtml);
+
+    try {
+      await fs.promises.writeFile(filePath, pdfBuffer);
+    } catch (error) {
+      this.logger.error('Failed to write PDF to disk', error);
+      throw new BadRequestException('Failed to store PDF on disk');
+    }
+
+    let pdfLogId: string | undefined;
+    try {
+      const created = await this.prisma.pdfLog.create({
+        data: {
+          templateId,
+          apiKeyId,
+          clerkUserId,
+          data,
+          filename,
+          filePath,
+          size: pdfBuffer.length,
+          contentType: 'application/pdf',
+        },
+      });
+
+      pdfLogId = created.id;
+    } catch (error) {
+      this.logger.warn('Failed to create PdfLog entry', error);
+    }
+
+    return { stream: Readable.from([pdfBuffer]), pdfLogId, filename, size: pdfBuffer.length };
   }
 
 
@@ -123,6 +174,32 @@ export class PdfService {
     }
   }
 
+  private async generatePdfBufferFromHtml(html: string): Promise<Buffer> {
+    await this.initBrowser();
+    let page;
+
+    try {
+      page = await this.browser.newPage();
+      await page.setContent(html, { waitUntil: 'networkidle0' });
+
+      return await page.pdf({
+        format: 'A4',
+        printBackground: true,
+        margin: {
+          top: '20mm',
+          bottom: '20mm',
+          left: '15mm',
+          right: '15mm',
+        },
+      });
+    } catch (error) {
+      this.logger.error('PDF generation failed', error);
+      throw new BadRequestException('Failed to generate PDF');
+    } finally {
+      if (page) await page.close();
+    }
+  }
+
   async streamPdfFromHtml(html: string): Promise<Readable> {
     await this.initBrowser();
     let page;
@@ -150,6 +227,37 @@ export class PdfService {
     } finally {
       if (page) await page.close();
     }
+  }
+
+  async getPdfLogForUserOrThrow(id: string, clerkUserId: string) {
+    const log = await this.prisma.pdfLog.findUnique({
+      where: { id },
+    });
+
+    if (!log) {
+      throw new NotFoundException('PDF not found');
+    }
+    if (log.clerkUserId !== clerkUserId) {
+      throw new ForbiddenException('You do not have access to this PDF');
+    }
+    return log;
+  }
+
+  async listPdfLogsForUser(clerkUserId: string) {
+    return this.prisma.pdfLog.findMany({
+      where: { clerkUserId },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        filename: true,
+        filePath: true,
+        size: true,
+        contentType: true,
+        templateId: true,
+        apiKeyId: true,
+        createdAt: true,
+      },
+    });
   }
 
   async onModuleDestroy() {

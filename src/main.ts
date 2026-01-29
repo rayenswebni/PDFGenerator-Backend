@@ -7,9 +7,29 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
   app.enableCors({
-    origin: process.env.FRONTEND_URL,
+    origin: (origin, callback) => {
+      if (!origin) {
+        return callback(null, true);
+      }
+
+      const allowed = new Set(
+        (process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : []).concat([
+          'http://localhost:3000',
+          'http://127.0.0.1:3000',
+          'http://localhost:3001',
+          'http://127.0.0.1:3001',
+        ]),
+      );
+
+      if (allowed.has(origin)) {
+        return callback(null, true);
+      }
+
+      return callback(new Error(`CORS blocked for origin: ${origin}`), false);
+    },
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization', 'api-key', 'x-api-key'],
+    exposedHeaders: ['X-Pdf-Log-Id'],
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
   });
 
@@ -17,7 +37,14 @@ async function bootstrap() {
     .setTitle('PDF Generator API')
     .setDescription('The PDF Generator API description')
     .setVersion('1.0')
-    .addBearerAuth()
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+      },
+      'bearer',
+    )
     .addApiKey(
       {
         type: 'apiKey',
@@ -28,12 +55,12 @@ async function bootstrap() {
     )
     .build();
 
-  const documentFactory = () =>
-    SwaggerModule.createDocument(app, config, {
-      operationIdFactory: (controllerKey: string, methodKey: string) =>
-        `${controllerKey}_${methodKey}`,
-    });
-  SwaggerModule.setup('api', app, documentFactory, {
+  const document = SwaggerModule.createDocument(app, config, {
+    operationIdFactory: (controllerKey: string, methodKey: string) =>
+      `${controllerKey}_${methodKey}`,
+  });
+
+  SwaggerModule.setup('api', app, document, {
     swaggerOptions: {
       persistAuthorization: true,
       displayRequestDuration: true,
