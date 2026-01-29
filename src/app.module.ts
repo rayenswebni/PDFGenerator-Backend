@@ -29,7 +29,7 @@ import { ApiKeysModule } from './api-keys/api-keys.module';
     ApiKeysModule,
     
   ],
-  controllers: [AppController, PdfController],
-  providers: [AppService, PdfService],
+  controllers: [AppController],
+  providers: [AppService],
 })
 export class AppModule {}
